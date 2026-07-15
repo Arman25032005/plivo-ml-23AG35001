@@ -1,0 +1,10 @@
+.DS_Store
+eot_handout/eot_data/
+eot_handout/eot_data.zip
+eot_handout/starter.zip
+eot_handout/starter/__pycache__/
+eot_handout/starter/*_eval.csv
+eot_handout/starter/*_train.csv
+eot_handout/starter/*_preds.csv
+eot_handout/starter/base.csv
+eot_handout/starter/base_hin.csv
