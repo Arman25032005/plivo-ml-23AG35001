@@ -2,6 +2,21 @@
 eot_handout/eot_data/
 eot_handout/eot_data.zip
 eot_handout/starter.zip
+
+# Python cache
+__pycache__/
+*.pyc
+
+# intermediate CSVs from dev/test runs
+eot_handout/starter/base.csv
+eot_handout/starter/base_hin.csv
+eot_handout/starter/eng_eval.csv
+eot_handout/starter/eng_train.csv
+eot_handout/starter/eng_train_preds.csv
+eot_handout/starter/hin_eval.csv
+eot_handout/starter/hin_train.csv
+eot_handout/starter/hin_train_preds.csv
+eot_handout/starter/train.csv
 eot_handout/starter/__pycache__/
 eot_handout/starter/*_eval.csv
 eot_handout/starter/*_train.csv

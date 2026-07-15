@@ -1,19 +1,3 @@
-"""Scorer: simulates a live voice agent using your p_eot scores.
-
-Policy: at each pause the agent waits `delay` seconds of silence; if your
-p_eot >= `threshold` it takes the floor at that moment, otherwise it keeps
-waiting until a 1.6 s timeout forces a response (on true turn ends).
-
-- Firing during a HOLD pause (before the user resumes) = FALSE CUTOFF.
-  A turn with any false cutoff counts as an interrupted turn.
-- On the true EOT pause, your response delay = the action delay (or the
-  1.6 s timeout if your score never crossed the threshold).
-
-We sweep (threshold x delay) and report the best MEAN DELAY achievable
-while interrupting <= 5% of turns. Lower is better.
-
-    python score.py --data_dir eot_data/english --pred predictions.csv
-"""
 import argparse
 import csv
 import os
@@ -26,20 +10,22 @@ DELAYS = np.round(np.arange(0.10, 1.65, 0.05), 3)
 
 
 def load(labels_csv, pred_csv):
+    # read predictions into a dict keyed by (turn_id, pause_index)
     preds = {}
     with open(pred_csv) as f:
-        for r in csv.DictReader(f):
-            preds[(r["turn_id"], int(r["pause_index"]))] = float(r["p_eot"])
+        for row in csv.DictReader(f):
+            preds[(row["turn_id"], int(row["pause_index"]))] = float(row["p_eot"])
+
     pauses = []
     with open(labels_csv) as f:
-        for r in csv.DictReader(f):
-            key = (r["turn_id"], int(r["pause_index"]))
+        for row in csv.DictReader(f):
+            key = (row["turn_id"], int(row["pause_index"]))
             if key not in preds:
                 raise SystemExit(f"missing prediction for {key}")
             pauses.append({
-                "turn_id": r["turn_id"],
-                "dur": float(r["pause_end"]) - float(r["pause_start"]),
-                "label": r["label"],
+                "turn_id": row["turn_id"],
+                "dur": float(row["pause_end"]) - float(row["pause_start"]),
+                "label": row["label"],
                 "p": preds[key],
             })
     return pauses
@@ -49,14 +35,14 @@ def evaluate(pauses, threshold, delay):
     turns_cut = set()
     turn_ids = set()
     latencies = []
-    for pz in pauses:
-        turn_ids.add(pz["turn_id"])
-        fires = pz["p"] >= threshold
-        if pz["label"] == "hold":
-            # false cutoff only if the delay elapses before the user resumes
-            if fires and delay < pz["dur"]:
-                turns_cut.add(pz["turn_id"])
-        else:  # true end of turn
+    for p in pauses:
+        turn_ids.add(p["turn_id"])
+        fires = p["p"] >= threshold
+        if p["label"] == "hold":
+            # false cutoff only if the agent fires before the user resumes speaking
+            if fires and delay < p["dur"]:
+                turns_cut.add(p["turn_id"])
+        else:
             latencies.append(delay if fires else TIMEOUT_S)
     cutoff_rate = len(turns_cut) / max(1, len(turn_ids))
     return cutoff_rate, float(np.mean(latencies)) if latencies else TIMEOUT_S
@@ -70,16 +56,19 @@ def score(labels_csv, pred_csv, budget=0.05):
             cut, lat = evaluate(pauses, t, d)
             if cut <= budget and (best is None or lat < best["latency"]):
                 best = {"latency": lat, "cutoff": cut, "threshold": t, "delay": d}
-    if best is None:  # nothing meets budget: report the never-fire policy
+
+    if best is None:
         best = {"latency": TIMEOUT_S, "cutoff": 0.0, "threshold": 1.0, "delay": TIMEOUT_S}
-    # diagnostic AUC
+
+    # compute AUC using the Mann-Whitney formula
     y = np.array([1 if p["label"] == "eot" else 0 for p in pauses])
-    s = np.array([p["p"] for p in pauses])
-    order = np.argsort(s)
+    scores = np.array([p["p"] for p in pauses])
+    order = np.argsort(scores)
     ranks = np.empty_like(order, dtype=float)
-    ranks[order] = np.arange(1, len(s) + 1)
+    ranks[order] = np.arange(1, len(scores) + 1)
     n1, n0 = y.sum(), len(y) - y.sum()
     auc = ((ranks[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)) if n1 and n0 else float("nan")
+
     best["auc"] = float(auc)
     best["n_turns"] = len({p["turn_id"] for p in pauses})
     best["n_pauses"] = len(pauses)
@@ -87,17 +76,18 @@ def score(labels_csv, pred_csv, budget=0.05):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--data_dir", required=True)
-    ap.add_argument("--pred", required=True)
-    ap.add_argument("--budget", type=float, default=0.05)
-    args = ap.parse_args()
-    r = score(os.path.join(args.data_dir, "labels.csv"), args.pred, args.budget)
-    print(f"turns={r['n_turns']}  pauses={r['n_pauses']}  AUC={r['auc']:.3f}")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data_dir", required=True)
+    parser.add_argument("--pred", required=True)
+    parser.add_argument("--budget", type=float, default=0.05)
+    args = parser.parse_args()
+
+    result = score(os.path.join(args.data_dir, "labels.csv"), args.pred, args.budget)
+    print(f"turns={result['n_turns']}  pauses={result['n_pauses']}  AUC={result['auc']:.3f}")
     print(f"BEST @ <= {int(args.budget*100)}% interrupted turns:")
-    print(f"  mean response delay : {r['latency']*1000:.0f} ms   <-- your score, lower is better")
-    print(f"  interrupted turns   : {r['cutoff']*100:.1f}%")
-    print(f"  operating point     : threshold={r['threshold']}, delay={r['delay']*1000:.0f} ms")
+    print(f"  mean response delay : {result['latency']*1000:.0f} ms   <-- your score, lower is better")
+    print(f"  interrupted turns   : {result['cutoff']*100:.1f}%")
+    print(f"  operating point     : threshold={result['threshold']}, delay={result['delay']*1000:.0f} ms")
 
 
 if __name__ == "__main__":
